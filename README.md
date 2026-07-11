@@ -164,6 +164,11 @@ python3 -m p2psudoku.demo puzzles/16x16.txt --solution puzzles/16x16.solution.tx
 # a puzzle that genuinely keeps the whole network busy (~1000 subtasks)
 python3 -m p2psudoku.demo puzzles/16x16_hard.txt --nodes 10
 
+# single-peer baseline: sequential solver, no network at all
+python3 -m p2psudoku.demo puzzles/25x25.txt --solo
+# one peer running the full protocol alone (DHT overhead, no parallelism)
+python3 -m p2psudoku.demo puzzles/25x25.txt --nodes 1
+
 # unsolvable puzzle -> watch dead ends fold up the tree to the verdict
 python3 -m p2psudoku.demo puzzles/9x9_unsolvable.txt --nodes 8 --layers 1
 

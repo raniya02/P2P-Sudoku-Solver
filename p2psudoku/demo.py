@@ -48,6 +48,9 @@ async def main():
                          "(simulates hard branches; makes --chaos meaningful)")
     ap.add_argument("--solution", default=None,
                     help="known solution file (any format) to compare against")
+    ap.add_argument("--solo", action="store_true",
+                    help="no network at all: solve on this machine with the "
+                         "sequential solver (the single-peer baseline)")
     ap.add_argument("--strategy", choices=["ladder", "random"], default="ladder",
                     help="work acquisition: 'ladder' = own branch -> own queue "
                          "-> sticky victim -> random steal; 'random' = plain "
@@ -78,6 +81,26 @@ async def main():
             raise SystemExit("the provided solution does not fit the puzzle "
                              "(wrong size, broken constraints, or clue mismatch)")
 
+    if args.solo:
+        print(f"=== SOLO: one peer, sequential solver, no network "
+              f"({side}x{side}, {pz.clue_count(grid)} clues) ===\n"
+              + pz.format_grid(grid) + "\n")
+        t0 = time.perf_counter()
+        sol = pz.solve(grid)
+        dt = time.perf_counter() - t0
+        if sol is None:
+            print(f"=== UNSOLVABLE — proven in {dt:.3f}s ===")
+        else:
+            ok = pz.is_valid_solution(sol, grid)
+            print(f"=== SOLVED in {dt:.3f}s — "
+                  f"verification: {'VALID ✓' if ok else 'INVALID ✗'} ===\n")
+            print(pz.format_grid(sol))
+            if expected is not None:
+                print("\nmatches the provided solution exactly ✓" if sol == expected
+                      else "\nvalid, but differs from the provided solution — "
+                           "the puzzle has multiple solutions")
+        return
+
     print(f"=== starting a network of {args.nodes} peers "
           f"(k={cfg.k}, alpha={cfg.alpha}) ===")
     nodes = []
@@ -100,20 +123,32 @@ async def main():
 
     chaos_done = not args.chaos
     t0 = time.time()
+    pid = int(pid_hex, 16)
     result = None
+    result_time = None
+    last_status = t0
     while time.time() - t0 < args.timeout:
-        await asyncio.sleep(2)
+        # poll often for an accurate time; print the status line only every 2s
+        await asyncio.sleep(0.25)
         alive = [n for n in nodes if not n.stopped]
         res = await random.choice(alive).rpc_get_solution({"puzzle_id": pid_hex}, None)
         if res["status"] != "pending":
             result = res
+            # the true solve moment: the earliest gossip arrival at any node
+            stamps = [n.solutions[pid]["ts"] for n in nodes
+                      if pid in n.solutions and n.solutions[pid].get("ts")]
+            result_time = (min(stamps) if stamps else time.time()) - t0
             break
+        now = time.time()
+        if now - last_status < 2:
+            continue
+        last_status = now
         counts = unique_task_counts(nodes)
         busy = sum(1 for n in alive if n.current_task_id)
-        print(f"    [{time.time() - t0:5.1f}s] subtasks: {counts['open']} open, "
+        print(f"    [{now - t0:5.1f}s] subtasks: {counts['open']} open, "
               f"{counts['assigned']} assigned, {counts['done']} done | "
               f"{busy}/{len(alive)} peers solving")
-        if not chaos_done and time.time() - t0 > 6:
+        if not chaos_done and now - t0 > 6:
             victims = [n for n in alive if n.current_task_id and n is not nodes[0]]
             if victims:
                 victim = random.choice(victims)
@@ -128,7 +163,7 @@ async def main():
     elif result["status"] == "solved":
         sol = result["grid"]
         ok = pz.is_valid_solution(sol, grid)
-        print(f"=== SOLVED in {time.time() - t0:.1f}s — "
+        print(f"=== SOLVED in {result_time:.2f}s — "
               f"verification: {'VALID ✓' if ok else 'INVALID ✗'} ===\n")
         print(pz.format_grid(sol))
         if expected is not None:
@@ -138,7 +173,7 @@ async def main():
                 print("\nvalid, but differs from the provided solution — "
                       "the puzzle has multiple solutions")
     else:
-        print(f"=== network verdict: UNSOLVABLE ({time.time() - t0:.1f}s) ===")
+        print(f"=== network verdict: UNSOLVABLE ({result_time:.2f}s) ===")
         if expected is not None:
             print("WARNING: a solution was provided, so this verdict is "
                   "wrong — check the input files")
@@ -155,7 +190,8 @@ async def main():
     worked = tot["acq_continue"] + tot["acq_own"] + tot["acq_sticky"] + tot["acq_steal"]
     print(f"\n=== evaluation (strategy: {args.strategy}"
           + (f", seed {args.seed}" if args.seed is not None else "") + ") ===")
-    print(f"  time to result:     {time.time() - t0:.1f}s")
+    print(f"  time to result:     "
+          + (f"{result_time:.2f}s" if result_time is not None else "timeout"))
     print(f"  tasks worked:       {worked}  (own-branch {tot['acq_continue']}, "
           f"own-queue {tot['acq_own']}, sticky-victim {tot['acq_sticky']}, "
           f"random-steal {tot['acq_steal']})")

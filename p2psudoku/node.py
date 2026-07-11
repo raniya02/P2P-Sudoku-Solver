@@ -703,7 +703,10 @@ class SudokuNode(KademliaNode):
         return {"ok": True}
 
     def _apply_gossip(self, kind, puzzle_id, grid):
-        self.solutions[puzzle_id] = {"status": kind, "grid": grid}
+        # ts: when this node learned the verdict (lets the demo report the
+        # true network-wide solve time instead of its poll granularity)
+        self.solutions[puzzle_id] = {"status": kind, "grid": grid,
+                                     "ts": time.time()}
         ev = self._stop_events.get(puzzle_id)
         if ev is not None:
             ev.set()  # cancel our own in-progress solve for this puzzle

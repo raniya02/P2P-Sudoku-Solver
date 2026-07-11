@@ -7,8 +7,10 @@ experiments, which parameters, how many runs, and what to watch out for.
 
 Every `demo.py` run prints an evaluation block:
 
-* **time to result** — submission until the solution/verdict was gossiped
-  (granularity: the demo polls every 2 s, so treat ±2 s as noise).
+* **time to result** — submission until the first node applied the
+  solution/verdict gossip (measured from the gossip arrival timestamp,
+  so it is accurate to milliseconds; the on-screen status line still
+  updates only every 2 s).
 * **tasks worked** — total tasks processed, broken down by acquisition level
   (own-branch / own-queue / sticky-victim / random-steal).
   On an *unsolvable* workload the search tree has a fixed size, so
@@ -43,10 +45,29 @@ The logs (run without `--quiet`) add per-event data: `lease expired` lines
 |---|---|
 | `puzzles/9x9_unsolvable.txt` (`--layers 1`) | **fixed total work** (~210-task tree must be fully exhausted) — the cleanest A/B basis |
 | `puzzles/16x16_hard.txt` | large solvable tree (~1000 tasks): time-to-solution, stress, chaos |
-| `puzzles/16x16.txt`, `puzzles/25x25.txt` (+ solutions) | correctness demos: unique answer, verified against the official solution |
+| `puzzles/9x9/16x16/25x25.txt` (+ solutions) | correctness demos: unique answer, verified against the official solution; all three are hard enough that the initial expander must publish subtasks (it can never finish alone) |
 | `genpuzzle --unsolvable` / `--allow-multiple` with other seeds | more instances of the above, to show results aren't instance-specific |
 
 ## Experiments
+
+### E0 — Single peer vs. the swarm (the honest baseline)
+
+Three configurations on the same puzzle, e.g. `puzzles/25x25.txt` and
+`puzzles/16x16_hard.txt`:
+
+```bash
+python3 -m p2psudoku.demo puzzles/16x16_hard.txt --solo        # sequential solver, no network
+python3 -m p2psudoku.demo puzzles/16x16_hard.txt --nodes 1     # full protocol, one peer
+python3 -m p2psudoku.demo puzzles/16x16_hard.txt --nodes 10    # the swarm
+```
+
+This isolates the two costs separately: solo → nodes 1 shows the price of
+the *protocol* (materializing the tree in the DHT, even with zero network
+hops beyond the loopback); nodes 1 → nodes 10 shows what *parallelism*
+buys back. Expect solo to win outright on plain puzzles — that is the
+expected result, not a failure (see the honesty note in the README).
+Repeat with `--slow 0.5` to see the ordering invert once per-branch work
+dominates coordination.
 
 ### E1 — Strategy A/B (the headline result)
 
@@ -127,7 +148,8 @@ this needs no numbers to be convincing.
 
 ## Known pitfalls
 
-* The demo's result poll runs every 2 s — differences below ~2 s are noise.
+* "Time to result" is accurate (gossip-arrival timestamp), but the status
+  *printout* only refreshes every 2 s — don't read progress off the screen.
 * `--chaos` needs a run that lasts > 6 s and busy workers at kill time;
   on too-easy puzzles it never triggers (use `16x16_hard`, some `--slow`).
 * Under heavy load a lease can fire before a freshly claimed task's first
@@ -135,3 +157,8 @@ this needs no numbers to be convincing.
   net, not a bug; it shows up as a tiny duplicate count in E1/E3.
 * Solvable-puzzle timings have inherently high variance (whoever's branch
   contains the solution wins); that's why E1's primary basis is unsolvable.
+* Rarely (order of 1 in 10–20 runs), an unsolvable run times out without a
+  verdict: a dead-end report landed only on non-guards and the fold-up
+  stalled. This is the documented "no hard delivery guarantee" limitation —
+  count it as a timeout in your tables and reference the limitation; it is
+  expected behavior, not a broken run.
